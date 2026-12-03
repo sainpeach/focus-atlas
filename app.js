@@ -1,87 +1,76 @@
 (() => {
   'use strict';
-  const samples = [[3,7],[6,6],[9,7],[12,5],[15,6],[18,4],[21,5],[24,3],[27,4],[30,2],[33,3],[37,1]];
-  const ns = 'http://www.w3.org/2000/svg';
-  const group = document.getElementById('points');
-  samples.forEach(([videos, focus], index) => {
-    const point = document.createElementNS(ns, 'circle');
-    point.setAttribute('cx', 70 + videos * 15.5);
-    point.setAttribute('cy', 300 - focus * 32.5);
-    point.setAttribute('r', 9);
-    point.setAttribute('class', 'point');
-    point.setAttribute('tabindex', '0');
-    point.setAttribute('role', 'button');
-    point.setAttribute('aria-label', `示例记录 ${index + 1}：观看 ${videos} 个短视频，专注 ${focus} 次`);
-    const select = () => {
-      document.querySelectorAll('.point').forEach(p => p.classList.remove('selected'));
-      point.classList.add('selected');
-      document.getElementById('point-title').textContent = `示例记录 ${String(index + 1).padStart(2, '0')}`;
-      document.getElementById('point-detail').textContent = `每日观看 ${videos} 个短视频，每日专注 ${focus} 次。`;
-      record('chart');
-    };
-    point.addEventListener('click', select);
-    point.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
-    group.appendChild(point);
-  });
-
-  const key = 'focus-atlas-demo-v1';
-  const sessionKey = 'focus-atlas-session-v1';
-  let records = [];
-  let sessionId;
-  let persistent = true;
-  try {
-    records = JSON.parse(localStorage.getItem(key) || '[]');
-    if (!Array.isArray(records)) records = [];
-    sessionId = sessionStorage.getItem(sessionKey);
-    if (!sessionId) {
-      sessionId = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
-      sessionStorage.setItem(sessionKey, sessionId);
+  const consentKey = 'focus-atlas-consent-v2';
+  const gaId = window.FOCUS_ATLAS_GA_ID || '';
+  const validId = /^G-[A-Z0-9]+$/.test(gaId);
+  const query = new URLSearchParams(location.search);
+  const blocked = navigator.globalPrivacyControl === true || navigator.doNotTrack === '1' || window.doNotTrack === '1' || query.get('fa_internal') === '1' || navigator.webdriver === true;
+  const allowedSources = ['wechat', 'xiaohongshu', 'linkedin'];
+  const rawSource = (query.get('utm_source') || '').toLowerCase();
+  const source = allowedSources.includes(rawSource) ? rawSource : 'direct_other';
+  const journeyId = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  let state = { tracking: false, initialized: false, arrived: false, chart: false, note: false };
+  let storedChoice = null;
+  try { storedChoice = localStorage.getItem(consentKey); } catch (_) {}
+  const banner = document.getElementById('consent');
+  const status = document.getElementById('privacy-status');
+  const setChoice = choice => { try { localStorage.setItem(consentKey, choice); } catch (_) {} };
+  function sendEvent(name) {
+    if (!state.tracking) return;
+    window.gtag('event', name, { journey_id: journeyId, campaign_source: source });
+  }
+  function startAnalytics() {
+    if (state.tracking || blocked || !validId) return;
+    window[`ga-disable-${gaId}`] = false;
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = window.gtag || function () { window.dataLayer.push(arguments); };
+    if (!state.initialized) window.gtag('consent', 'default', { analytics_storage: 'denied', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' });
+    window.gtag('consent', 'update', { analytics_storage: 'granted', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' });
+    if (!state.initialized) {
+      window.gtag('js', new Date());
+      window.gtag('config', gaId, { send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false });
+      const script = document.createElement('script');
+      script.async = true;
+      script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaId)}`;
+      document.head.appendChild(script);
+      state.initialized = true;
     }
-  } catch (_) { persistent = false; records = []; sessionId = `${Date.now()}-${Math.random()}`; }
-  const sourceParam = new URLSearchParams(location.search).get('utm_source');
-  const sources = { wechat: '微信', xiaohongshu: '小红书', linkedin: 'LinkedIn', direct: '直接访问 / 其他' };
-  const source = Object.hasOwn(sources, sourceParam) ? sourceParam : 'direct';
-  let current = records.find(r => r.id === sessionId);
-  if (!current) { current = { id: sessionId, source, chart: false, note: false }; records.push(current); }
-  function save() {
-    try { localStorage.setItem(key, JSON.stringify(records)); } catch (_) { persistent = false; }
-    render();
+    state.tracking = true;
+    if (!state.arrived) { state.arrived = true; sendEvent('fa_arrival'); }
   }
-  function record(type) { if (!current[type]) { current[type] = true; save(); } }
-  function render() {
-    const visits = records.length;
-    const charts = records.filter(r => r.chart).length;
-    const notes = records.filter(r => r.note).length;
-    document.getElementById('visits').textContent = visits;
-    document.getElementById('chart-views').textContent = charts;
-    document.getElementById('note-opens').textContent = notes;
-    document.getElementById('conversion').textContent = visits ? `${Math.round(notes / visits * 100)}%` : '—';
-    document.getElementById('channel-stats').textContent = Object.entries(sources).map(([id, label]) => `${label}：${records.filter(r => r.source === id).length}`).join('　 ·　 ');
-    if (!persistent) document.querySelector('.privacy').textContent = '浏览器存储不可用；本次演示记录只在当前页面有效，刷新后会丢失。要统计所有访客，需要另行接入分析服务。';
+  function showPrivacy() {
+    banner.hidden = false;
+    status.textContent = blocked ? 'A privacy or internal-testing signal is active. Analytics will not run in this visit.' : !validId ? 'Analytics is not configured on this site yet; no usage events are sent.' : '';
   }
-  save();
-  const chart = document.getElementById('explore');
-  if ('IntersectionObserver' in window) {
-    const observer = new IntersectionObserver(entries => { if (entries.some(e => e.isIntersecting)) { record('chart'); observer.disconnect(); } }, { threshold: 0.25 });
-    observer.observe(document.querySelector('.chart-card'));
-  } else { chart.addEventListener('click', () => record('chart'), { once: true }); }
-  const note = document.getElementById('note-detail');
+  document.getElementById('accept').addEventListener('click', () => {
+    setChoice('allow');
+    startAnalytics();
+    banner.hidden = true;
+  });
+  document.getElementById('decline').addEventListener('click', () => {
+    setChoice('decline');
+    state.tracking = false;
+    if (validId) window[`ga-disable-${gaId}`] = true;
+    banner.hidden = true;
+  });
+  document.getElementById('privacy-settings').addEventListener('click', showPrivacy);
+  document.getElementById('footer-privacy').addEventListener('click', showPrivacy);
+  if (storedChoice === 'allow') startAnalytics();
+  else if (storedChoice !== 'decline') showPrivacy();
+  const chart = document.getElementById('chart-section');
+  const chartButton = document.getElementById('explore-button');
+  chartButton.addEventListener('click', () => {
+    chart.hidden = false;
+    chartButton.setAttribute('aria-expanded', 'true');
+    if (state.arrived && !state.chart && state.tracking) { state.chart = true; sendEvent('fa_chart_open'); }
+    chart.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  const note = document.getElementById('note-section');
   const noteButton = document.getElementById('note-button');
   noteButton.addEventListener('click', () => {
-    note.hidden = !note.hidden;
-    noteButton.setAttribute('aria-expanded', String(!note.hidden));
-    noteButton.querySelector('span').textContent = note.hidden ? '+' : '−';
-    if (!note.hidden) record('note');
+    note.hidden = false;
+    noteButton.setAttribute('aria-expanded', 'true');
+    if (state.chart && !state.note && state.tracking) { state.note = true; sendEvent('fa_note_open'); }
+    note.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
-  document.querySelectorAll('[data-source]').forEach(button => button.addEventListener('click', async () => {
-    const url = new URL(location.href);
-    url.hash = '';
-    url.search = '';
-    url.searchParams.set('utm_source', button.dataset.source);
-    url.searchParams.set('utm_medium', 'social');
-    url.searchParams.set('utm_campaign', 'focus_atlas');
-    const feedback = document.getElementById('feedback');
-    try { await navigator.clipboard.writeText(url.href); feedback.textContent = `${sources[button.dataset.source]}推广链接已复制。`; }
-    catch (_) { feedback.textContent = `复制此链接：${url.href}`; }
-  }));
 })();
