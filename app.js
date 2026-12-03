@@ -4,7 +4,9 @@
   const gaId = window.FOCUS_ATLAS_GA_ID || '';
   const validId = /^G-[A-Z0-9]+$/.test(gaId);
   const query = new URLSearchParams(location.search);
-  const blocked = navigator.globalPrivacyControl === true || navigator.doNotTrack === '1' || window.doNotTrack === '1' || query.get('fa_internal') === '1' || navigator.webdriver === true;
+  const preview = query.get('ab_preview');
+  const previewVariant = preview === 'A' || preview === 'B' ? preview : null;
+  const blocked = navigator.globalPrivacyControl === true || navigator.doNotTrack === '1' || window.doNotTrack === '1' || query.get('fa_internal') === '1' || query.has('ab_preview') || navigator.webdriver === true;
   const allowedSources = ['wechat', 'xiaohongshu', 'linkedin'];
   const rawSource = (query.get('utm_source') || '').toLowerCase();
   const source = allowedSources.includes(rawSource) ? rawSource : 'direct_other';
@@ -12,12 +14,27 @@
   let state = { tracking: false, initialized: false, arrived: false, chart: false, note: false };
   let storedChoice = null;
   try { storedChoice = localStorage.getItem(consentKey); } catch (_) {}
+  const experimentId = 'note_cta_v1';
+  const variantKey = 'focus-atlas-note-cta-v1';
+  let variant = 'A';
+  if (previewVariant) variant = previewVariant;
+  else if (validId && !blocked) {
+    let saved;
+    try { if (storedChoice === 'allow') saved = localStorage.getItem(variantKey); } catch (_) {}
+    if (saved === 'A' || saved === 'B') variant = saved;
+    else {
+      const randomValue = window.crypto?.getRandomValues ? window.crypto.getRandomValues(new Uint8Array(1))[0] : Math.floor(Math.random() * 256);
+      variant = randomValue % 2 === 0 ? 'A' : 'B';
+    }
+    if (storedChoice === 'allow') { try { localStorage.setItem(variantKey, variant); } catch (_) {} }
+  }
+  document.getElementById('note-button-label').textContent = variant === 'B' ? 'Why does the curve flatten?' : 'Read the research note';
   const banner = document.getElementById('consent');
   const status = document.getElementById('privacy-status');
   const setChoice = choice => { try { localStorage.setItem(consentKey, choice); } catch (_) {} };
   function sendEvent(name) {
     if (!state.tracking) return;
-    window.gtag('event', name, { journey_id: journeyId, campaign_source: source });
+    window.gtag('event', name, { journey_id: journeyId, campaign_source: source, experiment_id: experimentId, variant });
   }
   function startAnalytics() {
     if (state.tracking || blocked || !validId) return;
@@ -44,11 +61,13 @@
   }
   document.getElementById('accept').addEventListener('click', () => {
     setChoice('allow');
+    if (validId && !blocked) { try { localStorage.setItem(variantKey, variant); } catch (_) {} }
     startAnalytics();
     banner.hidden = true;
   });
   document.getElementById('decline').addEventListener('click', () => {
     setChoice('decline');
+    try { localStorage.removeItem(variantKey); } catch (_) {}
     state.tracking = false;
     if (validId) window[`ga-disable-${gaId}`] = true;
     banner.hidden = true;
